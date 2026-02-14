@@ -1,0 +1,261 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============ USERS & AUTH ============
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  password      String?
+  role          Role      @default(USER)
+  avatar        String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  conversations Conversation[]
+  messages      Message[]
+  bots          Bot[]
+  
+  @@map("users")
+}
+
+enum Role {
+  USER
+  ADMIN
+  SUPER_ADMIN
+}
+
+// ============ BRANDING ============
+
+model Brand {
+  id            String   @id @default(cuid())
+  name          String
+  tagline       String?
+  logo          String?
+  favicon       String?
+  
+  // Colors
+  primaryColor  String   @default("#6366f1")
+  secondaryColor String  @default("#8b5cf6")
+  accentColor   String   @default("#22c55e")
+  bgColor       String   @default("#0a0a0a")
+  textColor     String   @default("#ffffff")
+  
+  // Meta
+  customCss     String?  @db.Text
+  footerText    String?
+  poweredBy     Boolean  @default(true)
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  @@map("brands")
+}
+
+// ============ AI PROVIDERS ============
+
+model Provider {
+  id            String   @id @default(cuid())
+  name          String
+  type          ProviderType
+  baseUrl       String
+  apiKey        String?  // Encrypted
+  isActive      Boolean  @default(true)
+  isDefault     Boolean  @default(false)
+  
+  models        Model[]
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  @@map("providers")
+}
+
+enum ProviderType {
+  OPENROUTER
+  OLLAMA
+  OPENAI
+  GOOGLE
+  ANTHROPIC
+}
+
+model Model {
+  id            String   @id @default(cuid())
+  providerId    String
+  provider      Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  
+  modelId       String   // e.g., "claude-3-opus", "llama3"
+  name          String   // Display name
+  description   String?
+  
+  // Capabilities
+  hasVision     Boolean  @default(false)
+  hasTools      Boolean  @default(false)
+  maxTokens     Int      @default(4096)
+  contextWindow Int      @default(8192)
+  
+  // Cost (per 1M tokens)
+  inputCost     Float?
+  outputCost    Float?
+  
+  isActive      Boolean  @default(true)
+  
+  bots          Bot[]
+  
+  @@unique([providerId, modelId])
+  @@map("models")
+}
+
+// ============ BOTS ============
+
+model Bot {
+  id            String   @id @default(cuid())
+  userId        String?
+  user          User?    @relation(fields: [userId], references: [id])
+  
+  name          String
+  slug          String   @unique
+  description   String?
+  avatar        String?
+  greeting      String?
+  
+  // AI Config
+  modelId       String?
+  model         Model?   @relation(fields: [modelId], references: [id])
+  systemPrompt  String   @db.Text
+  
+  // Parameters
+  temperature   Float    @default(0.7)
+  maxTokens     Int      @default(2048)
+  topP          Float    @default(0.9)
+  
+  // Features
+  hasVision     Boolean  @default(false)
+  hasMemory     Boolean  @default(false)
+  isPublic      Boolean  @default(true)
+  isActive      Boolean  @default(true)
+  
+  conversations Conversation[]
+  promptVersions BotPromptVersion[]
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  @@map("bots")
+}
+
+model BotPromptVersion {
+  id            String   @id @default(cuid())
+  botId         String
+  bot           Bot      @relation(fields: [botId], references: [id], onDelete: Cascade)
+  
+  version       Int
+  prompt        String   @db.Text
+  changelog     String?
+  
+  createdAt     DateTime @default(now())
+  
+  @@unique([botId, version])
+  @@map("bot_prompt_versions")
+}
+
+// ============ CONVERSATIONS ============
+
+model Conversation {
+  id            String   @id @default(cuid())
+  userId        String?
+  user          User?    @relation(fields: [userId], references: [id])
+  botId         String
+  bot           Bot      @relation(fields: [botId], references: [id])
+  
+  title         String?
+  isArchived    Boolean  @default(false)
+  
+  messages      Message[]
+  shares        Share[]
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  @@map("conversations")
+}
+
+model Message {
+  id              String   @id @default(cuid())
+  conversationId  String
+  conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userId          String?
+  user            User?    @relation(fields: [userId], references: [id])
+  
+  role            MessageRole
+  content         String   @db.Text
+  
+  // Metadata
+  modelUsed       String?
+  inputTokens     Int?
+  outputTokens    Int?
+  latencyMs       Int?
+  
+  // Attachments
+  attachments     Json?
+  
+  createdAt       DateTime @default(now())
+  
+  @@map("messages")
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+// ============ SHARING ============
+
+model Share {
+  id              String   @id @default(cuid())
+  conversationId  String
+  conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  
+  shareId         String   @unique @default(cuid())
+  
+  // Range of messages to share
+  startMessageId  String?
+  endMessageId    String?
+  
+  // Generated assets
+  imageUrl        String?
+  
+  viewCount       Int      @default(0)
+  
+  expiresAt       DateTime?
+  createdAt       DateTime @default(now())
+  
+  @@map("shares")
+}
+
+// ============ ANALYTICS ============
+
+model Usage {
+  id            String   @id @default(cuid())
+  
+  userId        String?
+  botId         String?
+  modelId       String?
+  
+  inputTokens   Int      @default(0)
+  outputTokens  Int      @default(0)
+  requests      Int      @default(0)
+  
+  date          DateTime @db.Date
+  
+  @@unique([userId, botId, modelId, date])
+  @@map("usage")
+}
